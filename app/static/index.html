@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>로스트아크 시세 분석 · 예측</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1117; --card: #1a1d27; --line: #2a2f3d;
+      --text: #e6e8ee; --muted: #8b90a0; --accent: #5b8cff;
+      --up: #ff5b6e; --down: #3ec1ff; --flat: #8b90a0;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: "Segoe UI", "Malgun Gothic", sans-serif; line-height: 1.5;
+    }
+    header { padding: 24px 28px; border-bottom: 1px solid var(--line); }
+    header h1 { margin: 0; font-size: 20px; }
+    header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 24px 20px; }
+    .controls { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+    select {
+      background: var(--card); color: var(--text); border: 1px solid var(--line);
+      border-radius: 8px; padding: 10px 12px; font-size: 14px; min-width: 200px;
+    }
+    .grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+    @media (min-width: 760px) { .grid { grid-template-columns: 2fr 1fr; } }
+    .card {
+      background: var(--card); border: 1px solid var(--line);
+      border-radius: 12px; padding: 18px;
+    }
+    .card h2 { margin: 0 0 12px; font-size: 14px; color: var(--muted); font-weight: 600; }
+    .pred-price { font-size: 32px; font-weight: 700; margin: 4px 0; }
+    .pred-row { display: flex; justify-content: space-between; padding: 6px 0;
+      border-top: 1px dashed var(--line); font-size: 14px; }
+    .pred-row span:first-child { color: var(--muted); }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 999px;
+      font-size: 13px; font-weight: 600; }
+    .badge.up { background: rgba(255,91,110,.15); color: var(--up); }
+    .badge.down { background: rgba(62,193,255,.15); color: var(--down); }
+    .badge.flat { background: rgba(139,144,160,.15); color: var(--flat); }
+    .msg { color: var(--muted); font-size: 14px; padding: 8px 0; }
+    .hint { color: var(--muted); font-size: 12px; margin-top: 16px; }
+    code { background: #000; padding: 1px 6px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📊 로스트아크 거래소 시세 분석 · 예측</h1>
+    <p>공식 OpenAPI로 시세를 시계열 수집 → 추세 분석 → 다음 시세 예측 (FastAPI + scikit-learn)</p>
+    <nav style="margin-top:10px;display:flex;gap:14px;font-size:13px">
+      <a href="/ui/" style="color:#5b8cff;text-decoration:none">📊 시세 분석</a>
+      <a href="/ui/arkgrid.html" style="color:#5b8cff;text-decoration:none">⚙️ 아크그리드 최적화</a>
+      <a href="/ui/capture.html" style="color:#5b8cff;text-decoration:none">📸 화면에서 가져오기</a>
+      <a href="/docs" target="_blank" style="color:#5b8cff;text-decoration:none">API 문서</a>
+    </nav>
+  </header>
+
+  <div class="wrap">
+    <div class="controls">
+      <select id="itemSelect"><option>불러오는 중…</option></select>
+      <select id="modelSelect">
+        <option value="linear_trend">선형추세 (linear_trend)</option>
+        <option value="moving_average">이동평균 (moving_average)</option>
+        <option value="naive">직전값 (naive)</option>
+      </select>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2>시세 추이 + 예측</h2>
+        <canvas id="chart" height="220"></canvas>
+      </div>
+
+      <div class="card">
+        <h2>다음 시세 예측</h2>
+        <div id="predBox">
+          <div class="msg">아이템을 선택하세요.</div>
+        </div>
+      </div>
+    </div>
+
+    <p class="hint">
+      데이터가 적을 땐 단순 모델(직전값/이동평균/선형추세)로 정직하게 시작합니다.
+      <code>MAE</code>는 walk-forward 백테스트 오차(낮을수록 신뢰).
+    </p>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let chart;
+
+    async function loadItems() {
+      const res = await fetch("/api/market/items");
+      const items = await res.json();
+      const sel = $("itemSelect");
+      if (!items.length) {
+        sel.innerHTML = '<option value="">수집된 아이템 없음</option>';
+        $("predBox").innerHTML =
+          '<div class="msg">아직 수집된 데이터가 없어요. 서버를 켜두거나 ' +
+          '<code>python -m scripts.seed_demo</code> 로 데모 데이터를 넣어보세요.</div>';
+        return;
+      }
+      sel.innerHTML = items.map((n) => `<option value="${n}">${n}</option>`).join("");
+      refresh();
+    }
+
+    async function fetchHistory(item) {
+      const res = await fetch(`/api/market/items/${encodeURIComponent(item)}/history?limit=300`);
+      if (!res.ok) return [];
+      const data = await res.json();
+      // 응답은 최신순 → 차트용으로 시간 오름차순 정렬
+      return data.points
+        .slice()
+        .sort((a, b) => new Date(a.collected_at) - new Date(b.collected_at));
+    }
+
+    async function fetchPrediction(item, model) {
+      const res = await fetch(`/api/predict/${encodeURIComponent(item)}?model=${model}`);
+      const data = await res.json();
+      return { ok: res.ok, data };
+    }
+
+    function renderPrediction(item, model, result) {
+      if (!result.ok) {
+        $("predBox").innerHTML =
+          `<div class="msg">${result.data.detail || "예측할 수 없습니다."}</div>`;
+        return null;
+      }
+      const r = result.data;
+      const dirText = { up: "▲ 오를 전망", down: "▼ 내릴 전망", flat: "― 보합" }[r.trend];
+      const pct = (r.change_ratio * 100).toFixed(1);
+      $("predBox").innerHTML = `
+        <div class="badge ${r.trend}">${dirText}</div>
+        <div class="pred-price">${r.predicted_price.toLocaleString()} <small style="font-size:14px;color:var(--muted)">골드</small></div>
+        <div class="pred-row"><span>직전 실제가</span><span>${r.last_price.toLocaleString()}</span></div>
+        <div class="pred-row"><span>변화율</span><span>${pct > 0 ? "+" : ""}${pct}%</span></div>
+        <div class="pred-row"><span>사용 모델</span><span>${r.model}</span></div>
+        <div class="pred-row"><span>관측 수</span><span>${r.n_points}개</span></div>
+        <div class="pred-row"><span>백테스트 MAE</span><span>${r.backtest_mae ?? "-"}</span></div>
+      `;
+      return r;
+    }
+
+    function renderChart(history, prediction) {
+      const labels = history.map((p) =>
+        new Date(p.collected_at).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit" })
+      );
+      const prices = history.map((p) => p.current_min_price);
+
+      // 예측 점: 실제 시계열 끝에 한 점 더(점선)
+      const predData = new Array(prices.length).fill(null);
+      if (prediction) {
+        labels.push("예측");
+        prices.push(null);
+        predData.push(prediction.last_price); // 연결선 시작
+        predData[predData.length - 2] = prediction.last_price;
+        predData[predData.length - 1] = prediction.predicted_price;
+      }
+
+      const cfg = {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            { label: "최저가", data: prices, borderColor: "#5b8cff",
+              backgroundColor: "rgba(91,140,255,.1)", tension: .25, pointRadius: 2, fill: true },
+            { label: "예측", data: predData, borderColor: "#ffb84d",
+              borderDash: [6, 4], pointRadius: 3, tension: 0 },
+          ],
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { labels: { color: "#e6e8ee" } } },
+          scales: {
+            x: { ticks: { color: "#8b90a0", maxTicksLimit: 8 }, grid: { color: "#2a2f3d" } },
+            y: { ticks: { color: "#8b90a0" }, grid: { color: "#2a2f3d" } },
+          },
+        },
+      };
+      if (chart) chart.destroy();
+      chart = new Chart($("chart"), cfg);
+    }
+
+    async function refresh() {
+      const item = $("itemSelect").value;
+      const model = $("modelSelect").value;
+      if (!item) return;
+      const [history, predResult] = await Promise.all([
+        fetchHistory(item),
+        fetchPrediction(item, model),
+      ]);
+      const prediction = renderPrediction(item, model, predResult);
+      renderChart(history, prediction);
+    }
+
+    $("itemSelect").addEventListener("change", refresh);
+    $("modelSelect").addEventListener("change", refresh);
+    loadItems();
+  </script>
+</body>
+</html>

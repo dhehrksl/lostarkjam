@@ -1,0 +1,15 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+sqlalchemy[asyncio]==2.0.36
+aiosqlite==0.20.0
+asyncpg==0.30.0
+httpx==0.28.1
+pydantic==2.10.4
+pydantic-settings==2.7.1
+apscheduler==3.11.0
+python-dotenv==1.0.1
+numpy==2.2.1
+scikit-learn==1.6.1
+ortools==9.15.6755
+pytest==8.3.4
+easyocr==1.7.2  # 인게임 캡처 OCR(한글+영어). torch 등 무거운 의존성 포함.

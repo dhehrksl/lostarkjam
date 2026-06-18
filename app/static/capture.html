@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>인게임 화면에서 젬 가져오기</title>
+  <style>
+    :root { --bg:#0f1117; --card:#1a1d27; --line:#2a2f3d; --text:#e6e8ee;
+      --muted:#8b90a0; --accent:#5b8cff; --order:#ff6b6b; --chaos:#5b9bff; --ok:#3ec18a; --warn:#ffcf6b; --bad:#ff6b81; }
+    * { box-sizing: border-box; }
+    body { margin:0; background:var(--bg); color:var(--text);
+      font-family:"Segoe UI","Malgun Gothic",sans-serif; line-height:1.5; }
+    header { padding:18px 28px; border-bottom:1px solid var(--line); }
+    header h1 { margin:0; font-size:20px; } header p { margin:4px 0 0; color:var(--muted); font-size:13px; }
+    nav { margin-top:10px; display:flex; gap:14px; font-size:13px; flex-wrap:wrap; }
+    nav a { color:var(--accent); text-decoration:none; }
+    .wrap { max-width:1280px; margin:0 auto; padding:18px 18px 90px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin-bottom:16px; }
+    .card h2 { margin:0 0 10px; font-size:15px; }
+    .row { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+    .mb { margin-bottom:12px; }
+    button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:8px 14px; font-size:13px; cursor:pointer; }
+    button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+    button.ok { background:var(--ok); font-weight:600; }
+    button.big { padding:10px 18px; font-size:15px; }
+    button.mini { padding:4px 9px; font-size:12px; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    input, select { background:#0f1117; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:5px 6px; font-size:12.5px; }
+    input.num { width:48px; } input.grid { width:54px; } select.opt { width:104px; } select.lvl { width:46px; } input.name { width:64px; }
+    input[type=range] { width:160px; }
+    video { display:none; }
+    .stage-wrap { width:100%; overflow:auto; border:1px solid var(--line); border-radius:8px; background:#000; }
+    .stage-inner { position:relative; display:inline-block; line-height:0; }
+    canvas { display:block; cursor:crosshair; }
+    .sel { position:absolute; border:2px solid var(--warn); background:rgba(255,207,107,.10); pointer-events:none; }
+    .gl { position:absolute; background:rgba(255,207,107,.55); }
+    .gl.split { background:rgba(91,200,235,.85); }
+    .gl.cell { background:rgba(255,207,107,.08); border:1.5px solid rgba(255,207,107,.9); }
+    table { width:100%; border-collapse:collapse; font-size:12.5px; }
+    th,td { padding:4px 6px; text-align:left; border-bottom:1px solid var(--line); }
+    th { color:var(--muted); font-weight:600; }
+    tr.new td { background:rgba(62,193,138,.14); }
+    tr.low td { background:rgba(255,207,107,.14); }
+    .warnmark { color:var(--warn); font-weight:700; margin-right:3px; }
+    .hint { color:var(--muted); font-size:12px; }
+    .warn { color:var(--warn); font-size:12px; }
+    .err { color:var(--bad); font-size:12px; }
+    .kind-order { color:var(--order); font-weight:600; } .kind-chaos { color:var(--chaos); font-weight:600; }
+    .steps { font-size:12px; color:var(--muted); margin:6px 0 0; padding-left:18px; }
+    .steps li { margin:2px 0; }
+    .pillbox { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📸 인게임 화면에서 젬 가져오기</h1>
+    <p>젬 여러 개가 보이는 영역을 <b>한 번 드래그</b> → <b>격자(가로×세로)</b> 만 정하면 그 안의 젬을 <b>한꺼번에 인식</b>해 리스트로 쌓고 → 코어 자동 최적화.</p>
+    <nav>
+      <a href="/ui/">📊 시세 분석</a>
+      <a href="/ui/arkgrid.html">⚙️ 아크그리드 최적화</a>
+      <a href="/ui/capture.html">📸 화면에서 가져오기</a>
+    </nav>
+  </header>
+
+  <div class="wrap">
+    <div class="card">
+      <div class="row mb">
+        <button id="share">🖥️ 화면 공유 시작</button>
+        <button id="snap" class="ghost" disabled>📸 스냅샷(얼리기)</button>
+        <button id="stop" class="ghost" disabled>공유 중지</button>
+        <span id="shareMsg" class="hint"></span>
+      </div>
+      <div class="row">
+        <span class="hint">격자</span>
+        <span class="hint">가로</span><input class="grid" id="cols" type="number" value="1" min="1" max="12" />
+        <span class="hint">× 세로</span><input class="grid" id="rows" type="number" value="1" min="1" max="20" />
+        <span class="hint" id="cellInfo">= 1칸</span>
+        <button class="ghost mini" id="autoGridBtn" disabled>🔍 격자 자동감지</button>
+        <button class="ghost mini" id="fix9Btn" disabled>📋 9개 세로 고정</button>
+        <span style="width:14px"></span>
+        <span class="hint">확대</span><input type="range" id="zoom" min="100" max="320" value="100" />
+        <label class="hint"><input type="checkbox" id="readOpts" checked style="width:auto"> 옵션 이름도 인식(한글 OCR)</label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label class="hint"><input type="checkbox" id="splitLR" checked style="width:auto"> 칸을 좌/우로 분리 (왼쪽=의지력·포인트, 오른쪽=옵션)</label>
+        <span class="hint">경계</span><input type="range" id="optSplit" min="15" max="75" value="27" />
+        <span class="hint" id="splitInfo">왼쪽 27%</span>
+      </div>
+      <ol class="steps">
+        <li>게임을 <b>창모드</b>로 두고 젬 목록을 띄운 뒤 "화면 공유 시작" → 게임 창 선택.</li>
+        <li>모니터 1개면 "스냅샷"으로 얼린 뒤 작업. "확대" 슬라이더로 크게 보며 작업하세요.</li>
+        <li>젬이 <b>여러 개 늘어선 영역</b>을 한 번에 드래그 → <b>가로·세로 칸 수</b>를 젬 배열에 맞게 입력(노란 격자가 젬 하나씩 덮이게).</li>
+        <li><b>"격자 일괄 인식"</b> 클릭 → 칸마다 한 젬씩 읽어 리스트에 추가. 틀린 칸만 리스트에서 수정 → "최적화로 보내기".</li>
+      </ol>
+    </div>
+
+    <!-- 캡처 화면 (전체 폭, 크게) -->
+    <div class="card">
+      <div class="row mb">
+        <button class="ok big" id="batch" disabled>🔳 격자 일괄 인식</button>
+        <button class="ghost" id="oneGem" disabled>이 영역 = 젬 1개</button>
+        <span class="hint" id="ocrMsg">화면 공유 후 영역을 드래그하세요.</span>
+      </div>
+      <div class="stage-wrap" id="stageWrap">
+        <div class="stage-inner" id="stageInner">
+          <canvas id="canvas" width="960" height="540"></canvas>
+          <div class="sel" id="sel" style="display:none"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 디버그: 전처리 미리보기 -->
+    <div class="card">
+      <div class="row mb">
+        <label class="hint"><input type="checkbox" id="dbg" style="width:auto"> 🔍 디버그: 각 칸이 어떻게 잘리고 이진화돼 OCR에 들어가는지 + raw 텍스트 보기</label>
+        <button class="ghost mini" id="dbgClear">미리보기 비우기</button>
+      </div>
+      <div class="row" id="dbgBody" style="flex-wrap:wrap; gap:12px; align-items:flex-start"></div>
+      <p class="hint" style="margin-top:6px">이진화 이미지가 글씨만 검정으로 또렷하면 OCR이 잘 됩니다. 격자·좌우 경계가 글씨를 자르면 칸 수/경계 슬라이더를 조정하세요.</p>
+    </div>
+
+    <!-- 리스트 -->
+    <div class="card">
+      <h2>읽은 젬 리스트 <span class="hint" id="gemCount"></span></h2>
+      <div class="row mb" style="gap:8px">
+        <span class="hint">게임 하단 보유 수량 →</span>
+        <span class="hint">질서</span><input class="num" id="goalOrder" type="number" min="0" placeholder="13" />
+        <span class="hint">혼돈</span><input class="num" id="goalChaos" type="number" min="0" placeholder="12" />
+        <button class="ghost mini" id="dedupe">🧹 중복 제거(겹침 정리)</button>
+        <label class="hint"><input type="checkbox" id="autoDedupe" checked style="width:auto"> 인식 후 자동 정리</label>
+      </div>
+      <table>
+        <thead><tr><th>이름</th><th>계열</th><th>의지</th><th>P</th><th>옵션1</th><th>Lv</th><th>옵션2</th><th>Lv</th><th></th></tr></thead>
+        <tbody id="gemBody"></tbody>
+      </table>
+      <div class="row" style="margin-top:12px">
+        <button class="ok" id="send" disabled>⚙️ 최적화로 보내기 (코어 자동 배치)</button>
+        <button class="ghost mini" id="addBlank">+ 빈 줄</button>
+        <button class="ghost mini" id="clearAll">전체 비우기</button>
+        <span class="hint" id="sendMsg"></span>
+      </div>
+      <p class="hint" style="margin-top:8px"><span class="warnmark">⚠</span> <b style="color:var(--warn)">노란 줄</b>은 OCR 신뢰도가 낮은 칸 — 전부 훑지 말고 이 줄만 확인하면 됩니다. 옵션은 6종(공격력/추가피해/보스피해/아군 피해 강화/아군 공격 강화/낙인력) 중 자동 선택 — 틀리면 드롭다운에서 변경.</p>
+    </div>
+  </div>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const video = document.createElement("video");
+    video.autoplay = true; video.muted = true; video.playsInline = true;
+    const canvas = $("#canvas"), ctx = canvas.getContext("2d");
+    const sel = $("#sel");
+    let stream = null, gems = [], lastNewIdx = -1, selRect = null; // selRect: 디스플레이 좌표
+    let seqCounter = 0; // 캡처(인식) 순번 — 중복제거 후에도 이 순서를 유지
+    let detectedCells = null; // 자동감지된 셀들(선택영역 비율 {x0,y0,x1,y1}). 수동 칸수 입력 시 null로 폴백.
+    const OPTIONS = [
+      { v: "attack", label: "공격력" }, { v: "additional", label: "추가피해" }, { v: "boss", label: "보스피해" },
+      { v: "ally_damage", label: "아군 피해 강화" }, { v: "ally_attack", label: "아군 공격 강화" }, { v: "brand", label: "낙인력" },
+    ];
+    const ALIASES = {
+      attack: ["공격력"], additional: ["추가피해", "추가 피해"], boss: ["보스피해", "보스 피해"],
+      ally_damage: ["아군피해강화", "아군 피해 강화", "아군피해", "피해강화"],
+      ally_attack: ["아군공격강화", "아군 공격 강화", "아군공격", "공격강화"],
+      brand: ["낙인력", "낙인"],
+    };
+
+    // ---------- 서버사이드 OCR (EasyOCR, 한글+영어) ----------
+    // 브라우저 OCR(tesseract.js)이 작은 한글에 약해, 셀 이미지를 백엔드로 보내 인식한다.
+    // 반환 형태 { text, lines:[{text}], words } 는 아래 파서(numberTokens/orderedOptions)와 호환.
+    async function ocrBackend(cropCanvas, mode) {
+      const image = cropCanvas.toDataURL("image/png");
+      const res = await fetch("/api/arkgrid/ocr", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ image, mode }),
+      });
+      if (!res.ok) {
+        let msg = "OCR 서버 오류 " + res.status;
+        try { const j = await res.json(); if (j.detail) msg = j.detail; } catch (e) {}
+        throw new Error(msg);
+      }
+      return await res.json();
+    }
+
+    // ---------- 화면 공유 ----------
+    let liveTimer = null, frozen = false;
+    async function startShare() {
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 8 }, audio: false });
+        video.srcObject = stream; await video.play();
+        $("#share").disabled = true; $("#stop").disabled = false; $("#snap").disabled = false;
+        $("#shareMsg").textContent = "공유 중 — 라이브";
+        stream.getVideoTracks()[0].addEventListener("ended", stopShare);
+        clearInterval(liveTimer);
+        liveTimer = setInterval(() => { if (frozen || !video.videoWidth) return; fitCanvas(); ctx.drawImage(video, 0, 0, canvas.width, canvas.height); }, 120);
+      } catch (e) { $("#shareMsg").textContent = "공유 취소/실패: " + e.message; }
+    }
+    function fitCanvas() { const w = video.videoWidth || 960, h = video.videoHeight || 540; if (canvas.width !== w) { canvas.width = w; canvas.height = h; applyZoom(); } }
+    function snap() { if (!video.videoWidth) return; fitCanvas(); ctx.drawImage(video, 0, 0, canvas.width, canvas.height); frozen = true; $("#shareMsg").textContent = "스냅샷 얼림 — 재클릭 시 라이브"; }
+    // 인식 직전: 라이브 상태면 현재 프레임을 고정. 이미 고정(드래그/스냅샷)됐으면
+    // 그 프레임을 그대로 둔다(선택 영역이 그려진 화면과 일치하도록).
+    function snapForRecognize() { if (!frozen && video.videoWidth) { fitCanvas(); ctx.drawImage(video, 0, 0, canvas.width, canvas.height); } frozen = true; }
+    // 인식 후: 라이브 공유 중이면 자동으로 미리보기 재개(다음 젬을 스크롤해 찍게).
+    function resumeLive() { if (stream && video.videoWidth) { frozen = false; $("#shareMsg").textContent = "공유 중 — 라이브 (스크롤 후 다시 인식)"; } }
+    function stopShare() {
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      stream = null; clearInterval(liveTimer); frozen = false;
+      $("#share").disabled = false; $("#stop").disabled = true; $("#snap").disabled = true; $("#shareMsg").textContent = "중지됨";
+    }
+    $("#share").onclick = startShare;
+    $("#stop").onclick = stopShare;
+    $("#snap").onclick = () => { if (frozen) { frozen = false; $("#shareMsg").textContent = "라이브 재개"; } else snap(); };
+
+    // ---------- 확대(표시 크기) ----------
+    // 100% = 컨테이너 폭에 꽉 맞춤(잘림 없음), 그 이상은 확대(+가로 스크롤).
+    function applyZoom() {
+      const z = +$("#zoom").value / 100;
+      const avail = ($("#stageWrap").clientWidth || 900) - 2;
+      canvas.style.width = Math.round(avail * z) + "px";
+      drawGrid();
+    }
+    $("#zoom").oninput = applyZoom;
+    window.addEventListener("resize", applyZoom);
+
+    // ---------- 드래그 선택 + 격자 ----------
+    let dragging = false, sx = 0, sy = 0;
+    function relPos(ev) { const r = canvas.getBoundingClientRect(); return { x: ev.clientX - r.left, y: ev.clientY - r.top }; }
+    canvas.addEventListener("mousedown", (ev) => {
+      frozen = true; const p = relPos(ev); dragging = true; sx = p.x; sy = p.y;
+      sel.style.display = "block"; sel.style.left = sx + "px"; sel.style.top = sy + "px"; sel.style.width = "0px"; sel.style.height = "0px";
+    });
+    canvas.addEventListener("mousemove", (ev) => {
+      if (!dragging) return; const p = relPos(ev);
+      const l = Math.min(sx, p.x), t = Math.min(sy, p.y), w = Math.abs(p.x - sx), h = Math.abs(p.y - sy);
+      sel.style.left = l + "px"; sel.style.top = t + "px"; sel.style.width = w + "px"; sel.style.height = h + "px";
+    });
+    canvas.addEventListener("mouseup", (ev) => {
+      if (!dragging) return; dragging = false; const p = relPos(ev);
+      const l = Math.min(sx, p.x), t = Math.min(sy, p.y), w = Math.abs(p.x - sx), h = Math.abs(p.y - sy);
+      if (w < 12 || h < 12) { selRect = null; detectedCells = null; sel.style.display = "none"; $("#batch").disabled = $("#oneGem").disabled = $("#autoGridBtn").disabled = $("#fix9Btn").disabled = true; return; }
+      selRect = { l, t, w, h }; $("#batch").disabled = $("#oneGem").disabled = $("#autoGridBtn").disabled = $("#fix9Btn").disabled = false;
+      const g = runAutoGrid(false);   // 선택 즉시 격자 자동감지
+      $("#ocrMsg").innerHTML = g
+        ? `영역 선택됨 · 격자 자동감지 <b>${g.cols} × ${g.rows} = ${g.cols * g.rows}칸</b>. 노란 격자가 젬마다 하나씩 덮였는지 확인 → 안 맞으면 숫자 조정 또는 "🔍 격자 자동감지" 다시 → <b>"격자 일괄 인식"</b>.`
+        : `영역 선택됨. <b>가로·세로 칸 수</b>를 맞춘 뒤 "격자 일괄 인식"을 누르세요.`;
+    });
+    function drawGrid() {
+      sel.querySelectorAll(".gl").forEach((e) => e.remove());
+      if (!selRect) return;
+      const showSplit = $("#splitLR").checked && $("#readOpts").checked;
+      const split = (+$("#optSplit").value) / 100;
+      // 자동감지 셀: 젬마다 타이트한 박스 + (옵션) 좌/우 분리선
+      if (detectedCells) {
+        $("#cellInfo").textContent = `= ${detectedCells.length}칸 (자동)`;
+        for (const c of detectedCells) {
+          const box = document.createElement("div"); box.className = "gl cell";
+          box.style.left = (c.x0 * 100) + "%"; box.style.top = (c.y0 * 100) + "%";
+          box.style.width = ((c.x1 - c.x0) * 100) + "%"; box.style.height = ((c.y1 - c.y0) * 100) + "%";
+          sel.appendChild(box);
+          if (showSplit) {
+            const d = document.createElement("div"); d.className = "gl split";
+            d.style.left = ((c.x0 + (c.x1 - c.x0) * split) * 100) + "%"; d.style.top = (c.y0 * 100) + "%";
+            d.style.width = "2px"; d.style.height = ((c.y1 - c.y0) * 100) + "%"; sel.appendChild(d);
+          }
+        }
+        return;
+      }
+      const cols = clampI($("#cols").value, 1, 12), rows = clampI($("#rows").value, 1, 20);
+      $("#cellInfo").textContent = `= ${cols * rows}칸`;
+      for (let c = 1; c < cols; c++) { const d = document.createElement("div"); d.className = "gl"; d.style.left = (c / cols * 100) + "%"; d.style.top = "0"; d.style.width = "1px"; d.style.height = "100%"; sel.appendChild(d); }
+      for (let r = 1; r < rows; r++) { const d = document.createElement("div"); d.className = "gl"; d.style.top = (r / rows * 100) + "%"; d.style.left = "0"; d.style.height = "1px"; d.style.width = "100%"; sel.appendChild(d); }
+      // 좌/우 분리 경계선(칸마다, 청록) — 왼쪽=숫자 / 오른쪽=옵션
+      if ($("#splitLR").checked && $("#readOpts").checked) {
+        const split = (+$("#optSplit").value) / 100;
+        for (let c = 0; c < cols; c++) {
+          const d = document.createElement("div"); d.className = "gl split";
+          d.style.left = ((c + split) / cols * 100) + "%"; d.style.top = "0"; d.style.width = "2px"; d.style.height = "100%";
+          sel.appendChild(d);
+        }
+      }
+    }
+    const clampI = (v, lo, hi) => Math.max(lo, Math.min(hi, parseInt(v, 10) || lo));
+    // 밝은 픽셀 1D 프로파일에서 '내용이 있는 구간' = [시작,끝] 비율(앞뒤 빈 공간 트림).
+    //  젬 가로 범위 산출용 — 카드 내부 구조(아이콘|숫자|옵션)는 쪼개지 않고, 내용의 바깥 경계만.
+    function contentExtent(prof) {
+      const n = prof.length; if (n < 4) return [0, 1];
+      let lo = Infinity, hi = -Infinity; for (const v of prof) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (hi - lo < 0.06) return [0, 1];
+      const th = Math.min(lo + (hi - lo) * 0.30, 0.22);
+      let a = -1, b = -1; for (let i = 0; i < n; i++) if (prof[i] > th) { if (a < 0) a = i; b = i; }
+      if (a < 0) return [0, 1];
+      const pad = Math.round(n * 0.015);
+      return [Math.max(0, a - pad) / n, Math.min(n, b + 1 + pad) / n];
+    }
+    // 밝은 픽셀 1D 프로파일에서 '내용 띠'들 = [[시작,끝],...] 비율. 젬 줄(행) 분리용.
+    //  깊고 넓은 골(젬 사이 배경)로 나눈다. 좁은 골(젬 내부 줄간격)은 메워 한 젬으로 본다.
+    function detectBands(prof) {
+      const n = prof.length; if (n < 8) return [[0, 1]];
+      const win = Math.max(1, Math.round(n / 200));
+      const sm = new Float32Array(n);
+      for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let k = -win; k <= win; k++) { const j = i + k; if (j >= 0 && j < n) { s += prof[j]; c++; } } sm[i] = s / c; }
+      let lo = Infinity, hi = -Infinity; for (const v of sm) { if (v < lo) lo = v; if (v > hi) hi = v; }
+      if (hi - lo < 0.06) return [[0, 1]];
+      const th = Math.min(lo + (hi - lo) * 0.30, 0.22);
+      const minGap = Math.max(2, Math.round(n / 150)), minBand = Math.max(6, Math.round(n / 60));
+      const isGap = new Uint8Array(n);
+      for (let i = 0; i < n; i++) isGap[i] = sm[i] < th ? 1 : 0;
+      for (let i = 0; i < n;) { if (isGap[i]) { let j = i; while (j < n && isGap[j]) j++; if (j - i < minGap) for (let k = i; k < j; k++) isGap[k] = 0; i = j; } else i++; }
+      const bands = [];
+      for (let i = 0; i < n;) { if (!isGap[i]) { let j = i; while (j < n && !isGap[j]) j++; if (j - i >= minBand) bands.push([i / n, j / n]); i = j; } else i++; }
+      return bands.length ? bands : [[0, 1]];
+    }
+    // 선택 영역에서 젬 셀들을 자동 감지. 젬은 '세로 목록(1열)'이라 가로는 1칸으로 두고,
+    //  세로로 젬 줄들을 분리(detectBands)하고 가로 범위는 내용으로 트림(contentExtent).
+    //  반환: {cells:[{x0,y0,x1,y1}...](선택영역 비율), rows}
+    function autoGrid() {
+      if (!selRect) return null;
+      const sc = toSource();
+      const x = Math.max(0, Math.round(selRect.l * sc)), y = Math.max(0, Math.round(selRect.t * sc));
+      const w = Math.max(1, Math.round(selRect.w * sc)), h = Math.max(1, Math.round(selRect.h * sc));
+      let img;
+      try { img = ctx.getImageData(x, y, w, h).data; } catch (e) { return null; }
+      const sx = Math.max(1, Math.round(w / 500)), sy = Math.max(1, Math.round(h / 500));
+      const col = [], row = [];
+      for (let i = 0; i < w; i += sx) { let s = 0, c = 0; for (let j = 0; j < h; j += sy) { const o = (j * w + i) * 4; s += Math.max(img[o], img[o + 1], img[o + 2]) > 70 ? 1 : 0; c++; } col.push(s / c); }
+      for (let j = 0; j < h; j += sy) { let s = 0, c = 0; for (let i = 0; i < w; i += sx) { const o = (j * w + i) * 4; s += Math.max(img[o], img[o + 1], img[o + 2]) > 70 ? 1 : 0; c++; } row.push(s / c); }
+      const cx = contentExtent(col);                 // 젬 가로 범위(빈 공간 트림)
+      const bands = detectBands(row).slice(0, 30);    // 세로 젬 줄들
+      const cells = bands.map((b) => ({ x0: cx[0], y0: b[0], x1: cx[1], y1: b[1] }));
+      return cells.length ? { cells, rows: cells.length } : null;
+    }
+    function runAutoGrid(announce) {
+      const g = autoGrid();
+      if (!g) { detectedCells = null; return null; }
+      detectedCells = g.cells;
+      $("#cols").value = 1; $("#rows").value = g.rows; drawGrid();
+      if (announce) $("#ocrMsg").innerHTML = `자동감지: 세로 <b>${g.rows}개</b> 젬 줄. 각 줄에 젬이 하나씩 정확히 들어갔는지 노란 칸으로 확인 → 안 맞으면 "세로" 숫자를 조정(또는 영역 다시 드래그)한 뒤 <b>"격자 일괄 인식"</b>.`;
+      return g;
+    }
+    $("#autoGridBtn").onclick = () => runAutoGrid(true);
+    // 9개 세로 고정: 자동감지 끄고 1열 × 9행 균일 격자(인게임 젬 목록이 9줄 고정)
+    $("#fix9Btn").onclick = () => {
+      detectedCells = null; $("#cols").value = 1; $("#rows").value = 9; drawGrid();
+      $("#ocrMsg").innerHTML = `<b>9개 세로 고정</b> — 노란 격자 9줄이 젬 9개에 한 줄씩 맞게 영역을 조정한 뒤 <b>"격자 일괄 인식"</b>.`;
+    };
+    // 사용자가 칸 수를 직접 바꾸면 자동감지 셀을 버리고 균일 격자로 폴백
+    $("#cols").oninput = () => { detectedCells = null; drawGrid(); };
+    $("#rows").oninput = () => { detectedCells = null; drawGrid(); };
+    $("#splitLR").onchange = drawGrid; $("#readOpts").addEventListener("change", drawGrid);
+    $("#optSplit").oninput = () => { $("#splitInfo").textContent = "왼쪽 " + $("#optSplit").value + "%"; drawGrid(); };
+
+    // ---------- 인식 로직 ----------
+    function detectKind(x, y, w, h) {
+      // 젬 아이콘은 칸 왼쪽에 있고, 질서=따뜻한(주황/빨강) 코어, 혼돈=차가운(파랑) 코어다.
+      // 금색 프레임(주황)이 신호를 오염시키므로 아이콘 코어를 넓게 샘플링하되, 픽셀별로
+      //  - 차가움(혼돈): B가 R·G보다 뚜렷이 큼
+      //  - 따뜻함(질서): R이 B보다 크고 동시에 R이 G보다 큼(금색은 R≈G라 제외됨)
+      // 으로 분류해 표를 센 뒤, 표차/표합을 신뢰도(conf)로 반환한다.
+      // 패치를 아이콘 전체를 덮을 만큼 넓게 — 좁으면 룬을 빗나가거나 표본이 적어 노이즈에 흔들림
+      // (실측: 파란 혼돈 룬에서 cool≫warm로 안정 판정).
+      const cw = Math.max(8, Math.round(w * 0.26));
+      const ch = Math.max(8, Math.round(h * 0.58));
+      const sx = Math.max(0, Math.round(x + w * 0.17 - cw / 2));
+      const sy = Math.max(0, Math.round(y + h * 0.45 - ch / 2));
+      let img;
+      try { img = ctx.getImageData(sx, sy, cw, ch).data; } catch (e) { return { kind: null, conf: 0 }; }
+      let cool = 0, warm = 0;
+      for (let i = 0; i < img.length; i += 4) {
+        const R = img[i], G = img[i + 1], B = img[i + 2];
+        const mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+        if (mx < 45 || mx - mn < 18) continue;        // 어둡거나 무채색 제외
+        if (B - Math.max(R, G) > 10) cool++;          // 뚜렷한 파랑 = 혼돈
+        else if (R - B > 25 && R - G > 12) warm++;    // 뚜렷한 빨강/주황 = 질서(금색 R≈G 배제)
+      }
+      const tot = cool + warm;
+      if (tot < 6) return { kind: null, conf: 0 };
+      return { kind: cool >= warm ? "chaos" : "order", conf: Math.abs(cool - warm) / tot };
+    }
+    function lev(a, b) { const m = a.length, n = b.length; const d = Array.from({ length: m + 1 }, (_, i) => [i].concat(Array(n).fill(0))); for (let j = 0; j <= n; j++) d[0][j] = j; for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[m][n]; }
+    // 판별 앵커: 옵션명의 핵심 키워드로 먼저 결정(부분 오인식에 강함).
+    function scoreByAnchor(t) {
+      if (t.includes("추가")) return "additional";
+      if (t.includes("보스")) return "boss";
+      if (t.includes("낙인")) return "brand";
+      if (t.includes("아군")) { if (t.includes("공격")) return "ally_attack"; if (t.includes("피해")) return "ally_damage"; return null; }
+      if (t.includes("공격") || t.includes("력")) return "attack";
+      return null;
+    }
+    function fuzzyOption(text) {
+      const t = text.replace(/[\s\d.%+]/g, ""); if (t.length < 2) return null;
+      // 1) 별칭 부분일치 우선(가장 신뢰도 높음)
+      for (const o of OPTIONS) for (const al of ALIASES[o.v]) if (t.includes(al.replace(/\s/g, ""))) return o.v;
+      // 2) 앵커 키워드(추가/보스/낙인/아군±공격|피해/공격·력)로 결정
+      const anchor = scoreByAnchor(t); if (anchor) return anchor;
+      // 3) 퍼지: 라벨 길이 대비 엄격 임계 + 1·2위 마진 요구(애매하면 오인 대신 거부)
+      const scored = OPTIONS.map((o) => { const lbl = o.label.replace(/\s/g, ""); return { v: o.v, d: lev(t, lbl), max: Math.floor(lbl.length * 0.34) }; })
+        .sort((a, b) => a.d - b.d);
+      const top = scored[0], second = scored[1];
+      if (top.d > top.max) return null;                  // 너무 멀면 거부
+      if (second && second.d - top.d < 1) return null;   // 1·2위가 비슷 → 모호하므로 거부
+      return top.v;
+    }
+    // 한 줄에서 옵션을 0~2개 추출 (옵션이 나란히 있는 경우 대비)
+    function optionsInLine(line) {
+      const ds = line.replace(/\s/g, "");
+      let marks = [];
+      for (const o of OPTIONS) for (const al of ALIASES[o.v]) {
+        const key = al.replace(/\s/g, ""); const idx = ds.indexOf(key);
+        if (idx >= 0) marks.push({ stat: o.v, idx, len: key.length });
+      }
+      if (!marks.length) { // 별칭 직접매칭 실패 → 줄 전체 퍼지매칭 1개
+        const o = fuzzyOption(line); if (!o) return [];
+        const m = ds.match(/[1-5]/g); return [{ stat: o, level: m ? +m[m.length - 1] : 5 }];
+      }
+      marks.sort((a, b) => a.idx - b.idx);
+      const seen = new Set(); marks = marks.filter((m) => !seen.has(m.stat) && seen.add(m.stat));
+      const res = [];
+      for (let k = 0; k < marks.length && res.length < 2; k++) {
+        const start = marks[k].idx + marks[k].len;
+        const end = k + 1 < marks.length ? marks[k + 1].idx : ds.length;
+        const m = ds.slice(start, end).match(/[1-5]/);
+        res.push({ stat: marks[k].stat, level: m ? +m[0] : 5 });
+      }
+      return res;
+    }
+    // 디스플레이 좌표 cell → 소스(canvas) 좌표 변환
+    function toSource() { const r = canvas.getBoundingClientRect(); return canvas.width / r.width; }
+    // OCR 전처리: 업스케일 + 약간의 여백.
+    //  EasyOCR(딥러닝)은 자체 전처리를 하므로 이진화 대신 자연스러운 컬러 이미지를
+    //  3배 확대해 보내는 게 정확하다(이진화는 오히려 획을 깨뜨림).
+    function preprocess(x, y, w, h, sc = 2) {   // 서버 _prep이 업스케일하므로 클라는 가볍게(이중확대 방지)
+      const pad = 12;
+      const iw = Math.max(1, Math.round(w * sc)), ih = Math.max(1, Math.round(h * sc));
+      const crop = document.createElement("canvas");
+      crop.width = iw + pad * 2; crop.height = ih + pad * 2;
+      const c = crop.getContext("2d");
+      c.fillStyle = "#0f1117"; c.fillRect(0, 0, crop.width, crop.height);  // 게임 배경과 비슷한 어두운 여백
+      c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "high";
+      c.drawImage(canvas, x, y, w, h, pad, pad, iw, ih);
+      return crop;
+    }
+    // 숫자(의지력/포인트) 전용 크롭: 흰 숫자만 남기고 룬 아이콘·금색 스탯아이콘 제거.
+    //  카드에서 숫자는 흰색, 룬은 파랑/빨강, 의지력(⚛)·포인트(P) 아이콘은 금색이므로
+    //  '밝고 무채색(near-white)' 픽셀만 검정으로 이진화하면 룬·금색이 통째로 사라진다.
+    //  룬은 항상 영역 왼쪽이라 좌측 일부(runeCut)는 색과 무관하게 배경 처리해 잔상 제거.
+    //  (디버그 캡처로 검증: 이 마스크가 6/3 같은 숫자를 깨끗이 분리)
+    function digitCrop(x, y, w, h, runeCut = 0.35) {
+      const sx = Math.max(0, Math.round(x)), sy = Math.max(0, Math.round(y));
+      const sw = Math.max(1, Math.round(w)), sh = Math.max(1, Math.round(h));
+      let src;
+      try { src = ctx.getImageData(sx, sy, sw, sh); } catch (e) { return preprocess(x, y, w, h, 3); }
+      const d = src.data;
+      // 1) 숫자 위치(bbox) 찾기. ⚠️ 게임 숫자는 '순백'이 아니라 '중간 회색'이라 채널최소>임계
+      //    방식은 놓친다. 대신 '무채색(저채도)+밝은(luminance)' 픽셀로 잡는다(파란 룬·금색
+      //    아이콘은 고채도라 제외, 룬 글로우는 좌측 runeCut으로 제외).
+      const gray = new Float32Array(sw * sh);
+      let minX = sw, minY = sh, maxX = -1, maxY = -1, n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const R = d[i], G = d[i + 1], B = d[i + 2];
+        const idx = i >> 2, lum = R * 0.299 + G * 0.587 + B * 0.114; gray[idx] = lum;
+        const mx = Math.max(R, G, B), mn = Math.min(R, G, B), px = idx % sw, py = (idx / sw) | 0;
+        if ((mx - mn) < 55 && lum > 105 && px / sw > runeCut) {     // 무채색 + 밝음
+          n++; if (px < minX) minX = px; if (px > maxX) maxX = px; if (py < minY) minY = py; if (py > maxY) maxY = py;
+        }
+      }
+      if (n < 3 || maxX < minX) return preprocess(x, y, w, h, 3);  // 흰 숫자 거의 없음 → 폴백
+      // 2) ⚠️ 작은 숫자(~8px)는 이진화하면 획이 부서져 OCR이 못 읽는다. 대신 bbox의
+      //    '그레이스케일'을 대비 스트레치 후 반전해 부드럽게(안티앨리어스 유지) 보낸다.
+      const m = 2;
+      const bx = Math.max(0, minX - m), by = Math.max(0, minY - m);
+      const ex = Math.min(sw - 1, maxX + m), ey = Math.min(sh - 1, maxY + m);
+      const bw = ex - bx + 1, bh = ey - by + 1;
+      let gmin = 255, gmax = 0;
+      for (let yy = 0; yy < bh; yy++) for (let xx = 0; xx < bw; xx++) { const v = gray[(by + yy) * sw + (bx + xx)]; if (v < gmin) gmin = v; if (v > gmax) gmax = v; }
+      const rng = Math.max(1, gmax - gmin);
+      const small = document.createElement("canvas"); small.width = bw; small.height = bh;
+      const tc = small.getContext("2d"), out = tc.createImageData(bw, bh), od = out.data;
+      for (let yy = 0; yy < bh; yy++) for (let xx = 0; xx < bw; xx++) {
+        const g = gray[(by + yy) * sw + (bx + xx)];
+        const v = 255 - Math.round((g - gmin) / rng * 255);     // 대비 스트레치 + 반전(어두운 숫자/밝은 배경)
+        const o = (yy * bw + xx) * 4; od[o] = od[o + 1] = od[o + 2] = v; od[o + 3] = 255;
+      }
+      tc.putImageData(out, 0, 0);
+      // 3) 목표 높이 ~72px가 되도록 부드럽게(큐빅 유사) 업스케일 + 흰 여백
+      const sc = Math.max(5, Math.min(16, Math.round(72 / bh)));
+      const pad = 20, iw = bw * sc, ih = bh * sc;
+      const crop = document.createElement("canvas");
+      crop.width = iw + pad * 2; crop.height = ih + pad * 2;
+      const c = crop.getContext("2d");
+      c.fillStyle = "#ffffff"; c.fillRect(0, 0, crop.width, crop.height);
+      c.imageSmoothingEnabled = true; c.imageSmoothingQuality = "high";
+      c.drawImage(small, 0, 0, bw, bh, pad, pad, iw, ih);
+      return crop;
+    }
+    // 읽기 순서대로 옵션(종류+레벨)을 추출.
+    //  ⚠️ EasyOCR이 레벨 숫자를 "공격력 Lv" / "1" 처럼 다른 줄로 끊어 읽는 경우가 많아,
+    //  줄 단위로 파싱하면 레벨이 누락돼 기본값(5)으로 잘못 채워진다. 따라서 모든 줄을
+    //  하나로 합친 전체 텍스트에서 optionsInLine으로 '옵션명 다음에 오는 첫 1~5'를 뽑는다.
+    function orderedOptions(data) {
+      const lines = (data.lines || []);
+      const full = lines.length ? lines.map((l) => l.text).join(" ") : (data.text || "");
+      const res = [];
+      for (const f of optionsInLine(full)) {
+        if (res.length < 2 && !res.some((r) => r.stat === f.stat)) res.push({ stat: f.stat, level: clamp(f.level || 5, 1, 5) || 5 });
+      }
+      return res;
+    }
+    const clamp = (v, lo, hi) => (v == null ? null : Math.max(lo, Math.min(hi, v)));
+    // 젬 의지력은 한 자리(1~9). "70" 같은 2자리 오인식은 첫 자리만 사용.
+    function parseWp(n) { if (n == null) return null; if (n > 9) n = +String(Math.abs(n))[0]; return clamp(n, 1, 9); }
+    // 포인트는 1~5. 범위 밖이면 첫 자리만 사용 후 강제 클램프.
+    function parsePoint(n) { if (n == null) return null; if (n > 5) n = +String(Math.abs(n))[0]; return clamp(n, 1, 5); }
+    const CONF_LOW = 0.5;   // 숫자 신뢰도가 이 미만이면 칸을 노랑으로 표시(확인 필요)
+    const KIND_LOW = 0.35;  // 질서/혼돈 색 신뢰도가 이 미만이면 노랑(색 애매)
+    // 숫자 OCR 결과를 [{value, conf, y}] 토큰으로. y를 보존해 위(의지)/아래(포인트) 구분.
+    function numberTokens(data) {
+      const out = [];
+      for (const wd of (data && data.words) || [])
+        for (const s of ((wd.text || "").match(/\d+/g) || [])) out.push({ value: +s, conf: wd.conf, y: wd.y || 0 });
+      return out;
+    }
+    // 한 자리 숫자 crop에서 값범위[lo,hi] 안의 값을 채택.
+    //  값별로 신뢰도를 합산해 최다 득표값을 고르고, 같은 값이 여러 번 검출되면 '합의'로 보고
+    //  신뢰도를 보강한다(단일 숫자 crop이라 동일 값 반복 = 강한 신호). 2자리는 첫 자리만, 범위 밖은 폐기.
+    function bestDigit(data, lo, hi) {
+      const agg = {};
+      for (const t of numberTokens(data)) {
+        let v = t.value;
+        if (v > hi) v = +String(Math.abs(v))[0];   // 2자리 오인식 → 첫 자리
+        if (v < lo || v > hi) continue;             // 여전히 범위 밖이면 아이콘 유령으로 보고 버림
+        const a = agg[v] || (agg[v] = { sum: 0, max: 0, n: 0 });
+        a.sum += t.conf || 0; a.max = Math.max(a.max, t.conf || 0); a.n++;
+      }
+      const ks = Object.keys(agg);
+      if (!ks.length) return null;
+      const best = ks.reduce((a, b) => (agg[b].sum > agg[a].sum ? b : a));
+      const conf = Math.min(1, agg[best].max + (agg[best].n - 1) * 0.15);  // 반복 검출 보강
+      return { value: +best, conf };
+    }
+    // ---------- 디버그 미리보기 ----------
+    function dbgOn() { return $("#dbg") && $("#dbg").checked; }
+    function dbgPush(label, crops) {
+      // crops: [{title, canvas, raw}]
+      const box = el("div", { className: "card" });
+      box.style.cssText = "background:#11141c;padding:8px 10px;margin:0;max-width:340px";
+      box.appendChild(el("div", { className: "hint", textContent: label, style: "margin-bottom:6px;color:var(--text)" }));
+      crops.forEach((cp) => {
+        const img = document.createElement("img");
+        img.src = cp.canvas.toDataURL(); img.style.cssText = "max-width:100%;border:1px solid var(--line);background:#fff;display:block;margin-bottom:3px";
+        box.appendChild(el("div", { className: "hint", textContent: cp.title, style: "color:var(--muted)" }));
+        box.appendChild(img);
+        box.appendChild(el("div", { className: "hint", textContent: "raw: " + JSON.stringify((cp.raw || "").trim()), style: "color:var(--warn);word-break:break-all;margin:0 0 6px" }));
+      });
+      $("#dbgBody").appendChild(box);
+    }
+    $("#dbgClear").onclick = () => ($("#dbgBody").innerHTML = "");
+
+    async function recognizeRect(x, y, w, h, label) {
+      const kd = detectKind(x, y, w, h);
+      const kind = kd.kind, kindConf = kd.conf;
+      const readOpts = $("#readOpts").checked;
+      const splitLR = $("#splitLR").checked;
+      const split = (+$("#optSplit").value) / 100;
+      const dbg = dbgOn() ? [] : null;
+      let willpower = null, point = null, options = [], conf = 0;
+      // OCR 호출 에러(미설치/네트워크 등)는 호출부에서 처리하도록 그대로 던진다.
+      if (readOpts && splitLR) {
+        // 좌: 숫자(의지력·포인트) / 우: 옵션명+레벨 — 따로 OCR해 순서 섞임/누락 방지
+        const lw = Math.max(8, w * split), rx = x + w * split, rw = Math.max(8, w * (1 - split));
+        // 의지력(위)·포인트(아래)를 세로로 분리해 각각 단일 숫자로 인식 — 병합("68")·유령토큰·
+        // y정렬 의존을 구조적으로 제거. digitCrop이 룬·금색 아이콘을 흰색 마스크로 미리 제거함.
+        const half = h * 0.5;
+        const wpCrop = digitCrop(x, y, lw, half);              // 위 절반 = 의지력
+        const ptCrop = digitCrop(x, y + half, lw, half);       // 아래 절반 = 포인트
+        const wpData = await ocrBackend(wpCrop, "digits");
+        const ptData = await ocrBackend(ptCrop, "digits");
+        const W = bestDigit(wpData, 1, 9), P = bestDigit(ptData, 1, 5);  // 값범위 게이트
+        willpower = W ? W.value : null;
+        point = P ? P.value : null;
+        conf = (W && P) ? (W.conf + P.conf) / 2 : Math.min(W ? W.conf : 0, P ? P.conf : 0, 0.35);
+        const rightCrop = preprocess(rx, y, rw, h);
+        const rightData = await ocrBackend(rightCrop, "text");
+        options = orderedOptions(rightData);   // 옵션명+레벨을 같은 줄에서 함께 추출
+        if (dbg) { dbg.push({ title: "의지력", canvas: wpCrop, raw: wpData.text }); dbg.push({ title: "포인트", canvas: ptCrop, raw: ptData.text }); dbg.push({ title: "우(옵션)", canvas: rightCrop, raw: rightData.text }); }
+      } else {
+        // 통째 인식: 숫자 패스(의지력·포인트 세로 분리) + 텍스트 패스(옵션명+레벨)
+        const crop = preprocess(x, y, w, h);
+        const lw = w * split, half = h * 0.5;
+        const wpCrop = digitCrop(x, y, lw, half);          // 위 절반 = 의지력
+        const ptCrop = digitCrop(x, y + half, lw, half);   // 아래 절반 = 포인트
+        const wpData = await ocrBackend(wpCrop, "digits");
+        const ptData = await ocrBackend(ptCrop, "digits");
+        const W = bestDigit(wpData, 1, 9), P = bestDigit(ptData, 1, 5);
+        willpower = W ? W.value : null;
+        point = P ? P.value : null;
+        conf = (W && P) ? (W.conf + P.conf) / 2 : Math.min(W ? W.conf : 0, P ? P.conf : 0, 0.35);
+        let textData = null;
+        if (readOpts) { textData = await ocrBackend(crop, "text"); options = orderedOptions(textData); }
+        if (dbg) { dbg.push({ title: "의지력", canvas: wpCrop, raw: wpData.text }); dbg.push({ title: "포인트", canvas: ptCrop, raw: ptData.text }); dbg.push({ title: "옵션", canvas: crop, raw: textData ? textData.text : "" }); }
+      }
+      if (dbg) dbgPush(`${label || "칸"} · 판정=${kind === "order" ? "질서" : kind === "chaos" ? "혼돈" : "?"}(${kindConf.toFixed(2)}) · 숫자conf=${conf.toFixed(2)}`, dbg);
+      return { kind, willpower, point, options, conf, kindConf };
+    }
+    function pushGem(res) {
+      const g = {
+        id: (res.kind === "order" ? "질서" : res.kind === "chaos" ? "혼돈" : "젬") + (gems.length + 1),
+        kind: res.kind || "order", willpower_cost: res.willpower || 4, point: res.point == null ? 4 : res.point,
+        combat_options: res.options || [], conf: res.conf, kindConf: res.kindConf == null ? 1 : res.kindConf, seq: seqCounter++,
+      };
+      gems.push(g); lastNewIdx = gems.length - 1; return g;
+    }
+    // 캡처 순서로 정렬 + 계열별 순차 번호(자동이름만 갱신, 사용자가 바꾼 이름은 보존).
+    function finalizeOrder() {
+      gems.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+      const cnt = { order: 0, chaos: 0 };
+      for (const g of gems) {
+        cnt[g.kind] = (cnt[g.kind] || 0) + 1;
+        if (/^(질서|혼돈|젬)\d+$/.test(g.id || "")) g.id = (g.kind === "order" ? "질서" : "혼돈") + cnt[g.kind];
+      }
+    }
+
+    // ---------- 단일/일괄 인식 ----------
+    $("#oneGem").onclick = async () => {
+      if (!selRect) return; const sc = toSource();
+      snapForRecognize();
+      $("#ocrMsg").textContent = "인식 중… (첫 호출은 OCR 모델 로딩으로 느릴 수 있어요)";
+      try {
+        pushGem(await recognizeRect(selRect.l * sc, selRect.t * sc, selRect.w * sc, selRect.h * sc, "이 영역"));
+        finalizeOrder(); renderGems(); $("#ocrMsg").innerHTML = '<span style="color:var(--ok)">✓ 젬 1개 추가</span> — 리스트에서 확인하세요.';
+      } catch (e) { $("#ocrMsg").innerHTML = `<span class="err">OCR 실패: ${e.message}</span>`; }
+      finally { resumeLive(); }
+    };
+    $("#batch").onclick = async () => {
+      if (!selRect) return;
+      const sc = toSource();
+      const X = selRect.l * sc, Y = selRect.t * sc, W = selRect.w * sc, H = selRect.h * sc;
+      // 인식할 칸 사각형 목록: 자동감지 셀이 있으면 그대로(젬에 타이트), 없으면 균일 격자
+      let rects;
+      if (detectedCells && detectedCells.length) {
+        rects = detectedCells.map((c, i) => ({ x: X + c.x0 * W, y: Y + c.y0 * H, w: (c.x1 - c.x0) * W, h: (c.y1 - c.y0) * H, label: `젬 ${i + 1}` }));
+      } else {
+        const cols = clampI($("#cols").value, 1, 12), rows = clampI($("#rows").value, 1, 20);
+        const cw = W / cols, ch = H / rows; rects = [];
+        for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++)
+          rects.push({ x: X + c * cw, y: Y + r * ch, w: cw, h: ch, label: `${r + 1}행 ${c + 1}열` });
+      }
+      const total = rects.length;
+      snapForRecognize();
+      $("#batch").disabled = true; let done = 0, failed = 0;
+      $("#ocrMsg").textContent = `일괄 인식 중… 0/${total} (첫 칸은 OCR 모델 로딩으로 느릴 수 있어요)`;
+      for (const rc of rects) {
+        let res;
+        try {
+          res = await recognizeRect(rc.x + 1, rc.y + 1, rc.w - 2, rc.h - 2, rc.label);
+        } catch (e) {
+          // 엔진 미설치 같은 시스템 오류면 전체 중단, 그 외 칸 오류는 빈 줄로 두고 계속
+          if (/미설치|503/.test(e.message)) {
+            $("#ocrMsg").innerHTML = `<span class="err">OCR 중단: ${e.message}</span>`;
+            $("#batch").disabled = false; return;
+          }
+          res = { kind: null, willpower: null, point: null, options: [] }; failed++;
+        }
+        pushGem(res); renderGems(); done++;
+        $("#ocrMsg").textContent = `일괄 인식 중… ${done}/${total}` + (failed ? ` (실패 ${failed}칸)` : "");
+        await new Promise((rs) => setTimeout(rs));   // 브라우저가 화면을 갱신하도록 양보
+      }
+      $("#batch").disabled = false; resumeLive();
+      const removed = $("#autoDedupe").checked ? dedupeGems() : (finalizeOrder(), renderGems(), 0);
+      $("#ocrMsg").innerHTML = `<span style="color:var(--ok)">✓ ${total}개 인식 완료${failed ? `, ${failed}칸 실패(빈 줄)` : ""}${removed ? `, 중복 ${removed}개 정리` : ""}.</span> 다음 젬으로 스크롤한 뒤 다시 "격자 일괄 인식"을 누르세요.`;
+    };
+
+    // ---------- 리스트(수정 가능) ----------
+    function el(tag, props = {}, kids = []) { const e = document.createElement(tag); Object.assign(e, props); kids.forEach((k) => e.appendChild(k)); return e; }
+    function sel2(options, value, onChange, cls) { const s = el("select"); if (cls) s.className = cls; options.forEach(([v, l]) => { const o = el("option", { value: v, textContent: l }); if (String(v) === String(value)) o.selected = true; s.appendChild(o); }); s.onchange = (e) => onChange(e.target.value); return s; }
+    function optSel(g, idx) { const cur = g.combat_options[idx]; const opts = [["", "—"]].concat(OPTIONS.map((o) => [o.v, o.label])); return sel2(opts, cur ? cur.stat : "", (v) => { if (!v) g.combat_options[idx] = null; else g.combat_options[idx] = { stat: v, level: cur ? cur.level : 5 }; normOpts(g); renderGems(); }, "opt"); }
+    function lvlSel(g, idx) { const cur = g.combat_options[idx]; const opts = [["0", "—"]].concat([1, 2, 3, 4, 5].map((n) => [n, n])); const s = sel2(opts, cur ? cur.level : "0", (v) => { const lv = +v; if (!cur) return; if (lv === 0) g.combat_options[idx] = null; else cur.level = lv; normOpts(g); renderGems(); }, "lvl"); s.disabled = !cur; return s; }
+    function normOpts(g) { g.combat_options = (g.combat_options || []).filter(Boolean).slice(0, 2); }
+    function numIn(value, onChange) { const i = el("input", { type: "number", value }); i.className = "num"; i.oninput = (e) => onChange(+e.target.value); return i; }
+    function td(c) { return el("td", {}, [typeof c === "string" ? document.createTextNode(c) : c]); }
+    function renderGems() {
+      const tb = $("#gemBody"); tb.innerHTML = "";
+      gems.forEach((g, i) => {
+        g.combat_options = g.combat_options || []; while (g.combat_options.length < 2) g.combat_options.push(null);
+        const numLow = g.conf != null && g.conf < CONF_LOW;
+        const kindLow = g.kindConf != null && g.kindConf < KIND_LOW;
+        const low = numLow || kindLow;
+        const tr = el("tr"); tr.className = (i === lastNewIdx ? "new " : "") + (low ? "low" : "");
+        const nameCell = el("td");
+        if (low) nameCell.appendChild(el("span", { className: "warnmark", textContent: "⚠", title:
+          (numLow ? `숫자 신뢰도 낮음 (${(g.conf).toFixed(2)})` : "") + (numLow && kindLow ? " · " : "") +
+          (kindLow ? `질서/혼돈 색 애매 (${(g.kindConf).toFixed(2)})` : "") + " — 확인하세요" }));
+        const name = el("input", { value: g.id }); name.className = "name"; name.oninput = (e) => (g.id = e.target.value);
+        nameCell.appendChild(name);
+        tr.appendChild(nameCell);
+        tr.appendChild(td(sel2([["order", "질서"], ["chaos", "혼돈"]], g.kind, (v) => { g.kind = v; renderGems(); }, "opt")));
+        tr.appendChild(td(numIn(g.willpower_cost, (v) => (g.willpower_cost = Math.max(1, Math.min(12, v))))));
+        tr.appendChild(td(numIn(g.point, (v) => (g.point = Math.max(0, Math.min(5, v))))));
+        tr.appendChild(td(optSel(g, 0))); tr.appendChild(td(lvlSel(g, 0)));
+        tr.appendChild(td(optSel(g, 1))); tr.appendChild(td(lvlSel(g, 1)));
+        tr.appendChild(td(el("button", { className: "mini ghost", textContent: "✕", onclick: () => { gems.splice(i, 1); if (lastNewIdx >= i) lastNewIdx--; renderGems(); } })));
+        tb.appendChild(tr);
+      });
+      const o = gems.filter((g) => g.kind === "order").length, c = gems.length - o;
+      const lowN = gems.filter((g) => (g.conf != null && g.conf < CONF_LOW) || (g.kindConf != null && g.kindConf < KIND_LOW)).length;
+      const go = parseInt($("#goalOrder").value, 10), gc = parseInt($("#goalChaos").value, 10);
+      const hasGoal = !isNaN(go) || !isNaN(gc);
+      $("#gemCount").textContent =
+        `질서 ${o}${!isNaN(go) ? "/" + go : ""} · 혼돈 ${c}${!isNaN(gc) ? "/" + gc : ""} · 총 ${gems.length}` +
+        (lowN ? ` · ⚠확인필요 ${lowN}` : "");
+      const matched = !isNaN(go) && !isNaN(gc) && o === go && c === gc;
+      $("#gemCount").style.color = matched ? "var(--ok)" : hasGoal ? "var(--warn)" : "";
+      $("#send").disabled = gems.length === 0;
+    }
+    // 중복 제거(겹침 정리) — 결정적 클러스터링:
+    //  1) kind + '옵션 종류 집합'(레벨 제외)으로 버킷팅 → 다른 종류 조합은 절대 안 합쳐짐
+    //  2) 버킷 안에서 (의지·포인트·각 레벨) 벡터를 사전식 정렬 후, '클러스터 첫 멤버(anchor)'
+    //     대비 모든 필드 차이≤1인 것만 같은 묶음 → 스프레드 상한 보장(비전이/순서의존 제거)
+    //  3) 묶음마다 합의값(conf 가중 최빈)으로 대표 1개 생성
+    function gemStatSet(g) {
+      return [...new Set((g.combat_options || []).filter(Boolean).map((o) => o.stat))].sort().join(",");
+    }
+    function gemVec(g) {
+      const m = {}; for (const o of (g.combat_options || []).filter(Boolean)) m[o.stat] = o.level;
+      return [g.willpower_cost || 0, g.point || 0, ...Object.keys(m).sort().map((s) => m[s] || 0)];
+    }
+    function consensusNum(vals, confs) {
+      const w = {};
+      vals.forEach((v, i) => { if (v != null) w[v] = (w[v] || 0) + (confs[i] || 0.01); });
+      const keys = Object.keys(w);
+      if (!keys.length) return vals.find((v) => v != null) ?? 0;
+      return +keys.reduce((a, b) => (w[b] > w[a] ? b : a));
+    }
+    function consensusGem(cluster) {
+      if (cluster.length === 1) return cluster[0];
+      const confs = cluster.map((c) => c.conf || 0);
+      const base = cluster.reduce((a, b) => ((b.conf || 0) > (a.conf || 0) ? b : a));
+      // kind는 색 신뢰도(kindConf) 가중 다수결 — 한두 칸의 색 오판에 휘둘리지 않게.
+      const kindW = {};
+      for (const c of cluster) kindW[c.kind] = (kindW[c.kind] || 0) + (c.kindConf == null ? 1 : c.kindConf) + 0.01;
+      const kind = Object.keys(kindW).reduce((a, b) => (kindW[b] > kindW[a] ? b : a), base.kind);
+      const statLv = {};
+      for (const c of cluster) for (const o of (c.combat_options || []).filter(Boolean))
+        (statLv[o.stat] = statLv[o.stat] || { lv: [], cf: [] }), statLv[o.stat].lv.push(o.level), statLv[o.stat].cf.push(c.conf || 0);
+      return {
+        id: base.id, kind, conf: Math.max(...confs),
+        kindConf: Math.max(...cluster.map((c) => c.kindConf == null ? 1 : c.kindConf)),
+        seq: Math.min(...cluster.map((c) => c.seq ?? Infinity)),
+        willpower_cost: consensusNum(cluster.map((c) => c.willpower_cost), confs),
+        point: consensusNum(cluster.map((c) => c.point), confs),
+        combat_options: Object.keys(statLv).map((s) => ({ stat: s, level: consensusNum(statLv[s].lv, statLv[s].cf) })),
+      };
+    }
+    function dedupeGems() {
+      const before = gems.length, buckets = new Map();
+      for (const g of gems) {
+        const k = g.kind + "|" + gemStatSet(g);
+        (buckets.get(k) || buckets.set(k, []).get(k)).push(g);
+      }
+      const result = [];
+      for (const members of buckets.values()) {
+        members.sort((a, b) => { const va = gemVec(a), vb = gemVec(b); for (let i = 0; i < va.length; i++) if (va[i] !== vb[i]) return va[i] - vb[i]; return 0; });
+        let cluster = [], anchor = null;
+        for (const g of members) {
+          const v = gemVec(g);
+          if (anchor && v.length === anchor.length && v.every((x, i) => Math.abs(x - anchor[i]) <= 1)) {
+            cluster.push(g);
+          } else {
+            if (cluster.length) result.push(consensusGem(cluster));
+            cluster = [g]; anchor = v;
+          }
+        }
+        if (cluster.length) result.push(consensusGem(cluster));
+      }
+      gems = result; lastNewIdx = -1; finalizeOrder(); renderGems();
+      return before - gems.length;
+    }
+    $("#addBlank").onclick = () => { gems.push({ id: "젬" + (gems.length + 1), kind: "order", willpower_cost: 4, point: 4, combat_options: [] }); lastNewIdx = gems.length - 1; renderGems(); };
+    $("#clearAll").onclick = () => { if (confirm("리스트를 모두 비울까요?")) { gems = []; lastNewIdx = -1; renderGems(); } };
+    $("#dedupe").onclick = () => { const n = dedupeGems(); $("#sendMsg").textContent = n ? `🧹 중복 ${n}개 제거됨` : "중복 없음"; };
+    $("#goalOrder").oninput = renderGems; $("#goalChaos").oninput = renderGems;
+
+    // ---------- 전송 ----------
+    $("#send").onclick = () => {
+      const clean = gems.map((g) => ({ id: g.id, kind: g.kind, willpower_cost: +g.willpower_cost || 1, point: +g.point || 0, combat_options: (g.combat_options || []).filter(Boolean) }));
+      localStorage.setItem("arkgrid_import_gems", JSON.stringify(clean));
+      localStorage.setItem("arkgrid_import_autorun", "1");
+      $("#sendMsg").textContent = `${clean.length}개 젬 전송 — 코어 자동 배치합니다…`;
+      setTimeout(() => (location.href = "/ui/arkgrid.html"), 500);
+    };
+
+    renderGems();
+    applyZoom();
+  </script>
+</body>
+</html>

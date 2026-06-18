@@ -1,0 +1,23 @@
+# 로컬 개발용 PostgreSQL.
+# 실행:  docker compose up -d
+# 종료:  docker compose down   (데이터 유지)
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: loark-postgres
+    environment:
+      POSTGRES_USER: loark
+      POSTGRES_PASSWORD: loark
+      POSTGRES_DB: loark
+    ports:
+      - "5432:5432"
+    volumes:
+      - loark_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loark"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  loark_pgdata:

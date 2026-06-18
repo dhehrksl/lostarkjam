@@ -1,0 +1,14 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.idea/
+.vscode/
+*.db
+
+# 디버깅용 게임 화면 캡처(개인 데이터, 소스 아님)
+/*.png
+/*.PNG

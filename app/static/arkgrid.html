@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>아크그리드 젬 배치 최적화</title>
+  <style>
+    :root {
+      --bg: #0f1117; --card: #1a1d27; --line: #2a2f3d;
+      --text: #e6e8ee; --muted: #8b90a0; --accent: #5b8cff;
+      --order: #ffb84d; --chaos: #b07bff; --ok: #3ec18a; --warn: #ffcf6b; --bad: #ff6b81;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text);
+      font-family: "Segoe UI", "Malgun Gothic", sans-serif; line-height: 1.5; }
+    header { padding: 18px 28px; border-bottom: 1px solid var(--line); }
+    header h1 { margin: 0; font-size: 20px; }
+    header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    nav { margin-top: 10px; display: flex; gap: 14px; font-size: 13px; flex-wrap: wrap; }
+    nav a { color: var(--accent); text-decoration: none; }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 20px 18px 80px; }
+    .card { background: var(--card); border: 1px solid var(--line);
+      border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; }
+    .card h2 { margin: 0 0 12px; font-size: 15px; display:flex; align-items:center; gap:8px; }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .mb { margin-bottom: 16px; }
+    button { background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+      padding: 9px 16px; font-size: 14px; cursor: pointer; }
+    button.ghost { background: transparent; border: 1px solid var(--line); color: var(--text); }
+    button.mini { padding: 4px 9px; font-size: 12px; }
+    button.run { background: var(--ok); font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 6px 7px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
+    th { color: var(--muted); font-weight: 600; }
+    input, select, textarea { background: #0f1117; color: var(--text); border: 1px solid var(--line);
+      border-radius: 6px; padding: 6px 7px; font-size: 13px; font-family: inherit; }
+    input.num { width: 58px; } input.name { width: 90px; }
+    select.opt { width: 92px; } select.lvl { width: 52px; }
+    .hint { color: var(--muted); font-size: 12px; }
+    .warn { color: var(--warn); font-size: 12px; }
+    .err { color: var(--bad); font-size: 13px; }
+    .ro { color: var(--muted); font-size: 12px; }
+    .tag { display:inline-block; font-size:11px; padding:1px 7px; border-radius:999px;
+      border:1px solid var(--line); color:var(--muted); }
+    .tag.est { color: var(--warn); border-color: var(--warn); }
+    .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+    .seg button { background:transparent; color:var(--muted); border:0; border-radius:0; padding:7px 14px; font-size:13px; }
+    .seg button.on { background: var(--accent); color:#fff; }
+    .summary { display: flex; gap: 22px; flex-wrap: wrap; margin-bottom: 14px; }
+    .summary div { font-size: 12px; color: var(--muted); }
+    .summary b { display: block; font-size: 22px; color: var(--text); }
+    .summary b.up { color: var(--ok); }
+    .cores { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    @media (min-width: 680px) { .cores { grid-template-columns: 1fr 1fr; } }
+    @media (min-width: 1000px) { .cores { grid-template-columns: 1fr 1fr 1fr; } }
+    .coreCard { border: 1px solid var(--line); border-radius: 10px; padding: 12px 13px; }
+    .coreCard.order { border-left: 3px solid var(--order); }
+    .coreCard.chaos { border-left: 3px solid var(--chaos); }
+    .coreCard h3 { margin: 0 0 6px; font-size: 13.5px; display:flex; justify-content:space-between; }
+    .chip { display: inline-block; background: #0f1117; border: 1px solid var(--line);
+      border-radius: 999px; padding: 2px 9px; font-size: 11.5px; margin: 2px 3px 0 0; }
+    /* 포인트 진행바: 0~20, 임계 눈금 + 목표선 */
+    .track { position: relative; height: 16px; background: #0f1117; border:1px solid var(--line);
+      border-radius: 6px; overflow: hidden; margin: 8px 0 4px; }
+    .track > .fill { position:absolute; left:0; top:0; bottom:0; background: linear-gradient(90deg,#3a5bbf,#5b8cff); }
+    .track > .fill.done { background: linear-gradient(90deg,#2e9c72,#3ec18a); }
+    .tick { position:absolute; top:0; bottom:0; width:1px; background: rgba(255,255,255,.18); }
+    .tick.major { background: rgba(255,255,255,.38); }
+    .goal { position:absolute; top:-2px; bottom:-2px; width:2px; background: var(--warn); }
+    .ticklabels { position:relative; height:12px; font-size:9px; color:var(--muted); }
+    .ticklabels span { position:absolute; transform: translateX(-50%); }
+    .stage { font-size: 12.5px; color: var(--ok); margin-top:2px; }
+    .stage.none { color: var(--muted); }
+    .meta { font-size: 11.5px; color: var(--muted); margin-top:2px; }
+    .bar { height: 7px; background: #0f1117; border-radius: 6px; overflow: hidden; margin: 6px 0; }
+    .bar > span { display: block; height: 100%; background: var(--accent); }
+    #result { display: none; }
+    .gv { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>⚙️ 아크그리드 젬 배치 최적화</h1>
+    <p>보유 젬을 실제 게임 옵션대로 넣으면, 6개 코어에 <b>최적 배치</b>를 끼워줍니다 (OR-Tools CP-SAT · 증명된 최적해)</p>
+    <nav>
+      <a href="/ui/">📊 시세 분석</a>
+      <a href="/ui/arkgrid.html">⚙️ 아크그리드 최적화</a>
+      <a href="/ui/capture.html">📸 화면에서 가져오기</a>
+      <a href="/docs" target="_blank">API 문서</a>
+    </nav>
+  </header>
+
+  <div class="wrap">
+    <!-- 모드 + 도구 -->
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div class="row">
+          <span class="hint">최적화 모드</span>
+          <span class="seg" id="modeSeg">
+            <button data-mode="point_first" class="on">포인트 우선</button>
+            <button data-mode="balanced">균형</button>
+            <button data-mode="stat_first">스탯 우선</button>
+          </span>
+          <label class="hint"><input type="checkbox" id="requireGoals" style="width:auto"> 목표포인트 강제</label>
+        </div>
+        <div class="row">
+          <button class="ghost mini" id="loadSample">예시 불러오기</button>
+          <button class="ghost mini" id="share">🔗 공유링크 복사</button>
+          <a href="/ui/capture.html"><button class="ghost mini">📸 캡처로 가져오기</button></a>
+        </div>
+      </div>
+      <p class="warn" style="margin:10px 0 0">⚠️ 단계 효과·전투옵션 환산 수치는 공식 미공개라 <b>추정값</b>입니다. <span class="tag est">추정</span> 상대 비교·포인트 우선 모드 위주로 보세요.</p>
+    </div>
+
+    <!-- 코어 -->
+    <div class="card">
+      <h2>코어 <span class="hint">6개 기본(질서 해/달/별 + 혼돈 해/달/별) · 등급만 고르면 의지력·단계 자동</span></h2>
+      <div class="row mb">
+        <span class="hint">전체 등급 일괄:</span>
+        <select id="bulkGrade" style="width:auto"></select>
+        <button class="mini" id="applyGrade">적용</button>
+      </div>
+      <table>
+        <thead><tr><th>이름</th><th>등급</th><th>계열</th><th>의지력</th><th>활성 단계</th><th>목표P</th><th></th></tr></thead>
+        <tbody id="coreBody"></tbody>
+      </table>
+    </div>
+
+    <!-- 젬 -->
+    <div class="card">
+      <h2>보유 젬 <span class="hint">계열·필요의지력·포인트(1~5)·전투옵션(최대2)을 게임 값대로</span></h2>
+      <table>
+        <thead><tr>
+          <th>이름</th><th>계열</th><th>의지력</th><th>포인트</th>
+          <th>옵션1</th><th>옵션2</th><th>전투가치</th><th></th>
+        </tr></thead>
+        <tbody id="gemBody"></tbody>
+      </table>
+      <div class="row" style="margin-top:10px">
+        <button class="mini" id="addGem">+ 젬 추가</button>
+        <span class="hint">전투가치 = 옵션 환산(%) 합 <span class="tag est">추정</span></span>
+        <span class="hint" id="gemCount"></span>
+      </div>
+    </div>
+
+    <!-- 현재 배치 -->
+    <div class="card">
+      <h2>현재 배치 <span class="hint">선택 · '현재 vs 최적' 비교용</span></h2>
+      <textarea id="current" style="width:100%;min-height:48px" placeholder="질서 - 해: o1, o2&#10;혼돈 - 해: c1"></textarea>
+      <p class="hint">한 줄에 "코어이름: 젬, 젬" 형식.</p>
+    </div>
+
+    <div class="row mb">
+      <button class="run" id="run">⚡ 최적화</button>
+      <button id="btnCurrent">현재 vs 최적</button>
+      <button id="btnCompare">모드 비교</button>
+      <button id="btnTopN">Top-5 차선책</button>
+      <button id="btnSens">젬 교체추천</button>
+      <span id="runMsg" class="hint"></span>
+    </div>
+
+    <div class="card" id="result"><div id="resultBody"></div></div>
+  </div>
+
+  <script>
+    const $ = (s) => document.querySelector(s);
+    let gems = [], cores = [], mode = "point_first";
+    let PRESETS = { grades: [], gem_types: [], core_types: [], combat_value: {}, combat_labels: {}, combat_role: {} };
+    // 옵션 표시 순서(딜러 먼저, 서폿 다음). presets 로드 후 채워짐.
+    let STAT_ORDER = ["attack", "additional", "boss", "ally_damage", "ally_attack", "brand"];
+
+    // ---------- 유틸 ----------
+    const gradeInfo = (g) => PRESETS.grades.find((x) => x.grade === g);
+    function stagesForGrade(g) {
+      const gi = gradeInfo(g); if (!gi) return [];
+      return gi.stages.map((t) => ({ threshold: t, reward: gi.stage_reward[t] ?? gi.stage_reward[String(t)] ?? 0 }));
+    }
+    function combatVal(stat, lvl) {
+      if (!stat || !lvl) return 0;
+      const tbl = PRESETS.combat_value[stat] || {};
+      return tbl[lvl] ?? tbl[String(lvl)] ?? 0;
+    }
+    function gemStat(g) {
+      return (g.combat_options || []).reduce((s, o) => s + combatVal(o.stat, o.level), 0);
+    }
+    function el(tag, props = {}, children = []) {
+      const e = document.createElement(tag); Object.assign(e, props);
+      children.forEach((c) => e.appendChild(c)); return e;
+    }
+    function td(child) { return el("td", {}, [typeof child === "string" ? document.createTextNode(child) : child]); }
+    function selectOf(options, value, onChange, cls) {
+      const sel = el("select"); if (cls) sel.className = cls;
+      options.forEach(([v, label]) => {
+        const o = el("option", { value: v, textContent: label });
+        if (String(v) === String(value)) o.selected = true; sel.appendChild(o);
+      });
+      sel.onchange = (e) => onChange(e.target.value); return sel;
+    }
+    function numInput(value, onChange, step = "1") {
+      const i = el("input", { type: "number", value, step }); i.className = "num";
+      i.oninput = (e) => onChange(e.target.value); return i;
+    }
+    function textInput(value, onChange, cls = "name") {
+      const i = el("input", { value }); i.className = cls;
+      i.oninput = (e) => onChange(e.target.value); return i;
+    }
+
+    // ---------- 코어 렌더 ----------
+    function renderCores() {
+      const tb = $("#coreBody"); tb.innerHTML = "";
+      const gradeOpts = PRESETS.grades.map((g) => [g.grade, g.grade]);
+      cores.forEach((c, i) => {
+        const tr = el("tr");
+        tr.appendChild(td(textInput(c.id, (v) => (c.id = v))));
+        tr.appendChild(td(selectOf(gradeOpts, c.grade || "유물", (v) => {
+          c.grade = v; const gi = gradeInfo(v);
+          c.willpower_capacity = gi.willpower; c.stages = stagesForGrade(v); renderCores();
+        })));
+        tr.appendChild(td(el("span", { className: "ro", textContent: c.kind === "order" ? "질서" : "혼돈" })));
+        tr.appendChild(td(el("span", { className: "ro", textContent: String(c.willpower_capacity) })));
+        tr.appendChild(td(el("span", { className: "ro", textContent: (c.stages || []).map((s) => s.threshold).join("·") })));
+        const goal = el("input", { type: "number", value: c.goal_point ?? "", placeholder: "—" });
+        goal.className = "num"; goal.min = 0; goal.max = 20;
+        goal.oninput = (e) => (c.goal_point = e.target.value === "" ? null : +e.target.value);
+        tr.appendChild(td(goal));
+        tr.appendChild(td(el("button", { className: "mini ghost", textContent: "↺",
+          title: "이 코어 등급 초기화", onclick: () => { c.grade = "유물"; const gi = gradeInfo("유물"); c.willpower_capacity = gi.willpower; c.stages = stagesForGrade("유물"); renderCores(); } })));
+        tb.appendChild(tr);
+      });
+    }
+
+    // ---------- 젬 렌더 ----------
+    function optSelectors(g, idx) {
+      const opt = g.combat_options[idx];
+      const statOpts = [["", "—"]].concat(STAT_ORDER.map((s) => [s, PRESETS.combat_labels[s] || s]));
+      const lvlOpts = [["0", "—"], ["1", "1"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5"]];
+      const wrap = el("span", { className: "row", style: "gap:4px" });
+      const statSel = selectOf(statOpts, opt ? opt.stat : "", (v) => {
+        if (!v) { g.combat_options[idx] = null; }
+        else { g.combat_options[idx] = { stat: v, level: opt ? opt.level : 3 }; }
+        normOpts(g); renderGems();
+      }, "opt");
+      const lvlSel = selectOf(lvlOpts, opt ? opt.level : "0", (v) => {
+        const lv = +v;
+        if (!opt) { renderGems(); return; }
+        if (lv === 0) g.combat_options[idx] = null; else opt.level = lv;
+        normOpts(g); renderGems();
+      }, "lvl");
+      wrap.appendChild(statSel); wrap.appendChild(lvlSel); return wrap;
+    }
+    function normOpts(g) { g.combat_options = (g.combat_options || []).filter(Boolean).slice(0, 2); }
+    function renderGems() {
+      const tb = $("#gemBody"); tb.innerHTML = "";
+      gems.forEach((g, i) => {
+        g.combat_options = g.combat_options || [];
+        while (g.combat_options.length < 2) g.combat_options.push(null);
+        const tr = el("tr");
+        tr.appendChild(td(textInput(g.id, (v) => (g.id = v))));
+        tr.appendChild(td(selectOf([["order", "질서"], ["chaos", "혼돈"]], g.kind, (v) => { g.kind = v; }, "opt")));
+        tr.appendChild(td(numInput(g.willpower_cost, (v) => (g.willpower_cost = +v))));
+        tr.appendChild(td(numInput(g.point, (v) => (g.point = Math.max(0, Math.min(5, +v))))));
+        tr.appendChild(td(optSelectors(g, 0)));
+        tr.appendChild(td(optSelectors(g, 1)));
+        tr.appendChild(td(el("span", { className: "gv", textContent: gemStat(g).toFixed(2) + "%" })));
+        tr.appendChild(td(el("button", { className: "mini ghost", textContent: "✕",
+          onclick: () => { gems.splice(i, 1); renderGems(); } })));
+        tb.appendChild(tr);
+      });
+      const o = gems.filter((g) => g.kind === "order").length, c = gems.length - o;
+      $("#gemCount").textContent = `질서 ${o} · 혼돈 ${c} · 총 ${gems.length}`;
+    }
+
+    // ---------- 페이로드/요청 ----------
+    function cleanGems() {
+      return gems.map((g) => ({
+        id: g.id, kind: g.kind, willpower_cost: +g.willpower_cost || 0,
+        point: +g.point || 0, combat_options: (g.combat_options || []).filter(Boolean),
+      }));
+    }
+    function cleanCores() {
+      return cores.map((c) => ({
+        id: c.id, kind: c.kind, willpower_capacity: c.willpower_capacity,
+        slots: 4, stages: c.stages, goal_point: c.goal_point ?? null,
+      }));
+    }
+    function payload(extra = {}) {
+      return {
+        gems: cleanGems(), cores: cleanCores(), mode,
+        require_goals: $("#requireGoals").checked,
+        stage_weight: 1.0, gem_value_weight: 1.0, time_limit_sec: 10, ...extra,
+      };
+    }
+    function parseCurrent() {
+      const txt = $("#current").value.trim(); if (!txt) return null;
+      const map = {};
+      txt.split("\n").forEach((line) => {
+        const idx = line.indexOf(":"); if (idx < 0) return;
+        const core = line.slice(0, idx).trim();
+        const ids = line.slice(idx + 1).split(",").map((x) => x.trim()).filter(Boolean);
+        if (core) map[core] = ids;
+      });
+      return map;
+    }
+    async function call(path, body) {
+      $("#runMsg").textContent = "계산 중…"; $("#runMsg").className = "hint";
+      try {
+        const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const data = await res.json();
+        if (!res.ok) {
+          const msg = Array.isArray(data.detail) ? (data.detail[0]?.msg || JSON.stringify(data.detail)) : (data.detail || JSON.stringify(data));
+          $("#runMsg").textContent = "오류: " + msg; $("#runMsg").className = "err"; return null;
+        }
+        $("#runMsg").textContent = ""; return data;
+      } catch (e) { $("#runMsg").textContent = "네트워크 오류: " + e.message; $("#runMsg").className = "err"; return null; }
+    }
+    function show(html) { $("#result").style.display = "block"; $("#resultBody").innerHTML = html; $("#result").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+
+    // ---------- 결과 시각화 ----------
+    const MAXP = 20;
+    function coreCard(p, core) {
+      const kind = core ? core.kind : "order";
+      const thresholds = (core ? core.stages : []).map((s) => s.threshold);
+      const pct = Math.min(100, (p.total_point / MAXP) * 100);
+      const done = p.achieved_threshold != null;
+      const ticks = thresholds.map((t) => {
+        const left = (t / MAXP) * 100; const major = [10, 14, 17].includes(t);
+        return `<div class="tick ${major ? "major" : ""}" style="left:${left}%"></div>`;
+      }).join("");
+      const tickLabels = thresholds.map((t) => `<span style="left:${(t / MAXP) * 100}%">${t}</span>`).join("");
+      const goalMark = (p.goal_point != null)
+        ? `<div class="goal" style="left:${(p.goal_point / MAXP) * 100}%" title="목표 ${p.goal_point}"></div>` : "";
+      const stage = done
+        ? `<div class="stage">▲ ${p.achieved_threshold}단계 달성 · 보상 ${p.stage_reward} <span class="tag est">추정</span></div>`
+        : `<div class="stage none">단계 미달 (최소 ${thresholds[0] ?? 10})</div>`;
+      const goalTag = (p.goal_point != null)
+        ? `<span class="tag" style="color:${p.goal_met ? "var(--ok)" : "var(--warn)"};border-color:currentColor">목표 ${p.goal_point} ${p.goal_met ? "달성" : "미달"}</span>` : "";
+      const chips = p.gem_ids.length ? p.gem_ids.map((g) => `<span class="chip">${g}</span>`).join("") : '<span class="hint">배치 없음</span>';
+      const wpFull = p.used_willpower >= p.capacity && p.gem_ids.length;
+      return `<div class="coreCard ${kind}">
+        <h3><span>${p.core_id}</span><span class="gv">${p.total_point}p</span></h3>
+        <div>${chips}</div>
+        <div class="track"><div class="fill ${done ? "done" : ""}" style="width:${pct}%"></div>${ticks}${goalMark}</div>
+        <div class="ticklabels">${tickLabels}</div>
+        ${stage}
+        <div class="meta">젬 ${p.gem_ids.length}/4 · 의지력 ${p.used_willpower}/${p.capacity}${wpFull ? " (만석)" : ""} · 전투가치 ${p.stat_value.toFixed(2)}% ${goalTag}</div>
+      </div>`;
+    }
+    function coreGrid(placements) {
+      const byId = Object.fromEntries(cores.map((c) => [c.id, c]));
+      return `<div class="cores">${placements.map((p) => coreCard(p, byId[p.core_id])).join("")}</div>`;
+    }
+    function summaryRow(d, extra = "") {
+      const opt = d.proved_optimal ? '<span class="tag" style="color:var(--ok);border-color:var(--ok)">증명된 최적</span>'
+        : `<span class="tag" style="color:var(--warn);border-color:var(--warn)">${d.status}</span>`;
+      return `<div class="summary">
+        <div>상태<b style="font-size:15px">${opt}</b></div>
+        <div>단계 보상 합<b>${d.total_point_reward}</b></div>
+        <div>전투가치 합<b>${d.total_stat_value.toFixed(2)}%</b></div>
+        <div>종합 점수<b>${d.objective_value}</b></div>
+        <div>계산<b>${d.solve_ms} ms</b></div>${extra}</div>`;
+    }
+    function coreLine(placements) {
+      return placements.map((p) =>
+        `<div class="meta">· <b style="color:var(--text)">${p.core_id}</b>: ${p.gem_ids.join(", ") || "(없음)"} — ${p.total_point}p${p.achieved_threshold ? `, ${p.achieved_threshold}단계` : ""}</div>`
+      ).join("");
+    }
+
+    // ---------- 액션 ----------
+    async function runOptimize() {
+      const d = await call("/api/arkgrid/optimize", payload()); if (!d) return;
+      if (d.infeasible_reason) { show(`<h2>최적 배치</h2>${summaryRow(d)}<p class="err">${d.infeasible_reason}</p>`); return; }
+      show(`<h2>최적 배치 <span class="hint">(${modeLabel()})</span></h2>${summaryRow(d)}${coreGrid(d.placements)}
+        <p class="hint" style="margin-top:12px">미사용 젬: ${d.unused_gem_ids.join(", ") || "(없음)"}</p>`);
+    }
+    async function runCurrent() {
+      const d = await call("/api/arkgrid/compare-current", payload({ current_placement: parseCurrent() || {} })); if (!d) return;
+      const viol = d.violations.length ? `<p class="err">현재 배치 문제: ${d.violations.join(" / ")}</p>` : "";
+      show(`<h2>현재 vs 최적</h2>
+        <div class="summary">
+          <div>현재 종합<b>${d.current_objective}</b></div>
+          <div>최적 종합<b>${d.best.objective_value}</b></div>
+          <div>개선폭<b class="up">+${d.improvement}</b></div>
+          <div>현재 단계보상<b>${d.current_point_reward}</b></div>
+          <div>최적 단계보상<b>${d.best.total_point_reward}</b></div>
+        </div>${viol}
+        <h2 style="margin-top:8px">최적 배치 제안</h2>${coreGrid(d.best.placements)}`);
+    }
+    async function runCompare() {
+      const d = await call("/api/arkgrid/compare-modes", payload()); if (!d) return;
+      show(`<h2>모드별 최적 배치 비교</h2><p class="hint">같은 젬으로 모드만 바꿔 본 결과. 단계보상 vs 전투가치 트레이드오프를 보세요.</p>
+        ${d.modes.map((m) => `<div class="mb"><b>${m.label}</b>
+          <span class="hint">· 단계보상 ${m.result.total_point_reward} · 전투가치 ${m.result.total_stat_value.toFixed(2)}% · 종합 ${m.result.objective_value}</span>
+          ${coreLine(m.result.placements)}</div>`).join("")}`);
+    }
+    async function runTopN() {
+      const d = await call("/api/arkgrid/topn?n=5", payload()); if (!d) return;
+      show(`<h2>Top-${d.count} 차선책</h2><p class="hint">현재 모드 기준 서로 다른 상위 배치들.</p>
+        ${d.solutions.map((s, i) => `<div class="mb"><b>#${i + 1} · 종합 ${s.objective_value}</b>
+          <span class="hint">(단계보상 ${s.total_point_reward} · 전투가치 ${s.total_stat_value.toFixed(2)}%)</span>${coreLine(s.placements)}</div>`).join("")}`);
+    }
+    async function runSens() {
+      const d = await call("/api/arkgrid/sensitivity", payload()); if (!d) return;
+      const max = Math.max(1, ...d.items.map((i) => i.marginal_value));
+      const rows = d.items.map((it) => {
+        const w = (it.marginal_value / max) * 100; const tag = it.in_solution ? "사용" : "미사용";
+        return `<tr><td>${it.gem_id}</td><td class="hint">${tag}</td><td style="width:50%"><div class="bar"><span style="width:${w}%"></span></div></td><td>${it.marginal_value}</td></tr>`;
+      }).join("");
+      show(`<h2>젬 교체 추천 (민감도)</h2>
+        <div class="summary"><div>기준 종합 점수<b>${d.base_objective}</b></div><div>병목 코어<b style="font-size:14px">${d.binding_cores.join(", ") || "없음"}</b></div></div>
+        <p class="hint">한계기여도 = 그 젬을 빼면 줄어드는 종합 점수. <b>낮은 '사용' 젬일수록 교체 1순위.</b></p>
+        <table><thead><tr><th>젬</th><th>상태</th><th>한계기여도</th><th></th></tr></thead><tbody>${rows}</tbody></table>`);
+    }
+    const modeLabel = () => ({ point_first: "포인트 우선", balanced: "균형", stat_first: "스탯 우선" }[mode]);
+
+    // ---------- 상태 저장/공유 ----------
+    function snapshot() {
+      return { v: 1, mode, requireGoals: $("#requireGoals").checked,
+        cores: cores.map((c) => ({ id: c.id, kind: c.kind, grade: c.grade })),
+        gems: cleanGems() };
+    }
+    function applySnapshot(s) {
+      if (!s || !s.gems) return false;
+      mode = s.mode || "point_first";
+      $("#requireGoals").checked = !!s.requireGoals;
+      setModeButtons();
+      cores = (s.cores || []).map((c) => {
+        const grade = c.grade || "유물"; const gi = gradeInfo(grade);
+        return { id: c.id, kind: c.kind, grade, willpower_capacity: gi.willpower, slots: 4, stages: stagesForGrade(grade), goal_point: c.goal_point ?? null };
+      });
+      gems = s.gems.map((g) => ({ ...g, combat_options: (g.combat_options || []).map((o) => ({ ...o })) }));
+      renderCores(); renderGems(); return true;
+    }
+    function saveLocal() { try { localStorage.setItem("arkgrid_state", JSON.stringify(snapshot())); } catch (e) {} }
+    function encodeState() { return btoa(unescape(encodeURIComponent(JSON.stringify(snapshot())))); }
+    function decodeState(h) { try { return JSON.parse(decodeURIComponent(escape(atob(h)))); } catch (e) { return null; } }
+    async function copyShare() {
+      const url = location.origin + location.pathname + "#s=" + encodeState();
+      try { await navigator.clipboard.writeText(url); $("#runMsg").textContent = "🔗 공유링크 복사됨"; $("#runMsg").className = "hint"; }
+      catch (e) { location.hash = "s=" + encodeState(); $("#runMsg").textContent = "주소창의 링크를 복사하세요"; }
+    }
+
+    function setModeButtons() {
+      document.querySelectorAll("#modeSeg button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+    }
+
+    // ---------- 초기화 ----------
+    async function loadPresets() {
+      PRESETS = await (await fetch("/api/arkgrid/presets")).json();
+      // 옵션 순서: 딜러 → 서폿 (combat_role 기준), 그 안에서 정의 순서 유지
+      const keys = Object.keys(PRESETS.combat_value || {});
+      if (keys.length) {
+        const role = PRESETS.combat_role || {};
+        STAT_ORDER = keys.slice().sort((a, b) =>
+          (role[a] === "support" ? 1 : 0) - (role[b] === "support" ? 1 : 0));
+      }
+      const opts = PRESETS.grades.map((g) => `<option value="${g.grade}">${g.grade} (의지력 ${g.willpower})</option>`).join("");
+      $("#bulkGrade").innerHTML = opts; $("#bulkGrade").value = "유물";
+    }
+    async function loadSample() {
+      const data = await (await fetch("/api/arkgrid/sample")).json();
+      gems = data.gems.map((g) => ({ ...g, combat_options: (g.combat_options || []).map((o) => ({ ...o })) }));
+      cores = data.cores.map((c) => ({ ...c, grade: "유물", goal_point: c.goal_point ?? null }));
+      renderCores(); renderGems();
+    }
+    async function init() {
+      await loadPresets();
+      // 1) 공유 해시 우선
+      if (location.hash.startsWith("#s=")) {
+        const s = decodeState(location.hash.slice(3));
+        if (s && applySnapshot(s)) { $("#runMsg").textContent = "🔗 공유 빌드를 불러왔습니다."; return; }
+      }
+      // 2) 캡처 핸드오프
+      const imported = localStorage.getItem("arkgrid_import_gems");
+      if (imported) {
+        try {
+          gems = JSON.parse(imported).map((g) => ({
+            id: g.id, kind: g.kind, willpower_cost: g.willpower_cost, point: Math.min(5, g.point || 0),
+            combat_options: g.combat_options || [], value: g.value,
+          }));
+          const data = await (await fetch("/api/arkgrid/sample")).json();
+          cores = data.cores.map((c) => ({ ...c, grade: "유물" }));
+          renderCores(); renderGems(); localStorage.removeItem("arkgrid_import_gems");
+          $("#runMsg").textContent = `📸 캡처한 젬 ${gems.length}개를 불러왔어요.`;
+          // 캡처에서 '보내기'로 넘어온 경우 자동으로 최적화 실행 → 코어 배치 바로 표시
+          if (localStorage.getItem("arkgrid_import_autorun")) {
+            localStorage.removeItem("arkgrid_import_autorun");
+            setTimeout(runOptimize, 50);
+          }
+          return;
+        } catch (e) {}
+      }
+      // 3) 마지막 로컬 상태
+      const local = localStorage.getItem("arkgrid_state");
+      if (local) { try { if (applySnapshot(JSON.parse(local))) return; } catch (e) {} }
+      // 4) 기본 예시
+      await loadSample();
+    }
+
+    // 이벤트
+    document.querySelectorAll("#modeSeg button").forEach((b) => {
+      b.onclick = () => { mode = b.dataset.mode; setModeButtons(); saveLocal(); };
+    });
+    $("#applyGrade").onclick = () => {
+      const g = $("#bulkGrade").value, gi = gradeInfo(g);
+      cores.forEach((c) => { c.grade = g; c.willpower_capacity = gi.willpower; c.stages = stagesForGrade(g); });
+      renderCores();
+    };
+    $("#loadSample").onclick = loadSample;
+    $("#share").onclick = copyShare;
+    $("#addGem").onclick = () => {
+      gems.push({ id: "젬" + (gems.length + 1), kind: "order", willpower_cost: 4, point: 4, combat_options: [] });
+      renderGems();
+    };
+    $("#run").onclick = () => { saveLocal(); runOptimize(); };
+    $("#btnCurrent").onclick = runCurrent;
+    $("#btnCompare").onclick = runCompare;
+    $("#btnTopN").onclick = runTopN;
+    $("#btnSens").onclick = runSens;
+    window.addEventListener("beforeunload", saveLocal);
+    init();
+  </script>
+</body>
+</html>
